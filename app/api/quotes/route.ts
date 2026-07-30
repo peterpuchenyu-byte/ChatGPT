@@ -19,8 +19,11 @@ export async function GET() {
     const result = data.chart.result[0];
     const meta = result.meta;
     const closes = result.indicators.quote[0].close.filter((value: number | null): value is number => value !== null);
-    const value = meta.regularMarketPrice ?? closes.at(-1);
-    const previousClose = meta.previousClose ?? closes.at(-2);
+    const value = Number(meta.regularMarketPrice ?? closes.at(-1));
+    const previousClose = Number(meta.previousClose ?? closes.at(-2));
+    if (!Number.isFinite(value) || !Number.isFinite(previousClose) || previousClose === 0) {
+      throw new Error(`Incomplete quote data: ${source.symbol}`);
+    }
     const change = value - previousClose;
     return { ...source, value, previousClose, change, changePct: (change / previousClose) * 100, updatedAt: Date.now(), history: closes.slice(-14) };
   }));
