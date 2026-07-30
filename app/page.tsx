@@ -2,87 +2,38 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-type Quote = {
-  symbol: string;
-  name: string;
-  market: string;
-  value: number;
-  change: number;
-  changePct: number;
-  previousClose: number;
-  updatedAt: number;
-  color: string;
-  history: number[];
-};
+type Quote = { symbol: string; name: string; market: string; style: string; value: number; change: number; changePct: number; previousClose: number; color: string; history: number[] };
+type Range = "1D" | "5D" | "1M" | "YTD";
 
+const ranges: Record<Range, number> = { "1D": 2, "5D": 6, "1M": 22, YTD: 252 };
 const fallbackQuotes: Quote[] = [
-  { symbol: "^IXIC", name: "纳斯达克综合指数", market: "美国 · 科技成长", value: 17642.15, change: 126.43, changePct: 0.72, previousClose: 17515.72, updatedAt: 0, color: "#62e6bd", history: [16720, 16780, 16640, 16850, 17010, 16910, 17120, 17060, 17280, 17190, 17420, 17330, 17515, 17642] },
-  { symbol: "^GSPC", name: "标普 500", market: "美国 · 大盘核心", value: 5312.66, change: 24.81, changePct: 0.47, previousClose: 5287.85, updatedAt: 0, color: "#75a7ff", history: [5102, 5138, 5120, 5164, 5182, 5171, 5210, 5194, 5235, 5254, 5230, 5277, 5288, 5313] },
-  { symbol: "000300.SS", name: "沪深 300", market: "中国 · 核心资产", value: 3530.09, change: -16.72, changePct: -0.47, previousClose: 3546.81, updatedAt: 0, color: "#f5a273", history: [3650, 3632, 3664, 3610, 3590, 3606, 3574, 3560, 3595, 3578, 3552, 3561, 3547, 3530] },
-  { symbol: "000922.SS", name: "中证红利低波动", market: "中国 · 红利低波", value: 10428.56, change: 31.14, changePct: 0.30, previousClose: 10397.42, updatedAt: 0, color: "#be91ff", history: [10112, 10095, 10134, 10088, 10168, 10210, 10195, 10275, 10262, 10314, 10300, 10374, 10397, 10429] },
-];
+  ["^IXIC", "纳斯达克综合指数", "美国 · 科技成长", "成长", 17642, 0.72, "#62e6bd"], ["^NDX", "纳斯达克 100", "美国 · 大盘科技", "成长", 19220, 0.94, "#8cdfef"], ["^GSPC", "标普 500", "美国 · 大盘核心", "大盘", 5313, 0.47, "#75a7ff"], ["^DJI", "道琼斯工业指数", "美国 · 蓝筹价值", "价值", 38900, -0.11, "#f5a273"], ["000300.SS", "沪深 300", "中国 · 核心资产", "大盘", 3530, -0.47, "#f5a273"], ["000905.SS", "中证 500", "中国 · 中盘成长", "中小盘", 5238, 0.26, "#f5c46f"], ["000922.SS", "中证红利低波动", "中国 · 红利低波", "红利低波", 10429, 0.30, "#be91ff"], ["^HSI", "恒生指数", "香港 · 核心市场", "大盘", 18110, 0.52, "#ff9baf"], ["000001.SS", "上证综指", "中国 · 全市场", "大盘", 3015, 0.18, "#9fd176"],
+].map(([symbol, name, market, style, value, changePct, color]) => {
+  const base = Number(value); const pct = Number(changePct); const points = Array.from({ length: 252 }, (_, i) => base * (0.94 + (i / 252) * 0.07 + Math.sin(i * 1.9) * 0.012)); const previousClose = base / (1 + pct / 100); return { symbol: String(symbol), name: String(name), market: String(market), style: String(style), value: base, changePct: pct, previousClose, change: base - previousClose, color: String(color), history: points };
+});
 
-function formatValue(value: number) {
-  return new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2, minimumFractionDigits: 2 }).format(value);
-}
+const formatValue = (value: number) => new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2, minimumFractionDigits: 2 }).format(value);
+const finite = (value: number) => Number.isFinite(value) ? value : 0;
 
 function Sparkline({ values, color }: { values: number[]; color: string }) {
-  const points = useMemo(() => {
-    const min = Math.min(...values);
-    const max = Math.max(...values);
-    const range = max - min || 1;
-    return values.map((value, index) => `${(index / (values.length - 1)) * 100},${92 - ((value - min) / range) * 82}`).join(" ");
-  }, [values]);
+  const safe = values.length > 1 ? values : [0, 0];
+  const points = useMemo(() => { const min = Math.min(...safe); const max = Math.max(...safe); const range = max - min || 1; return safe.map((value, index) => `${(index / (safe.length - 1)) * 100},${92 - ((value - min) / range) * 82}`).join(" "); }, [safe]);
   return <svg aria-hidden="true" className="sparkline" viewBox="0 0 100 100" preserveAspectRatio="none"><polyline points={points} fill="none" stroke={color} strokeWidth="3" vectorEffect="non-scaling-stroke" /></svg>;
 }
 
 export default function Home() {
-  const [quotes, setQuotes] = useState<Quote[]>(fallbackQuotes);
-  const [active, setActive] = useState("^IXIC");
-  const [loading, setLoading] = useState(true);
-  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
-
-  const refresh = useCallback(async () => {
-    try {
-      const response = await fetch("/api/quotes", { cache: "no-store" });
-      if (!response.ok) throw new Error("Quote service unavailable");
-      const payload = await response.json();
-      if (payload.quotes?.length) setQuotes(payload.quotes);
-      setLastUpdated(new Date());
-    } catch {
-      setLastUpdated(new Date());
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    refresh();
-    const timer = window.setInterval(refresh, 30000);
-    return () => window.clearInterval(timer);
-  }, [refresh]);
-
-  const selected = quotes.find((quote) => quote.symbol === active) ?? quotes[0];
-  const positives = quotes.filter((quote) => quote.changePct >= 0).length;
-
-  return (
-    <main>
-      <section className="hero">
-        <nav className="nav"><a className="brand" href="#top"><span className="brand-mark">↗</span>宽基雷达</a><span className="nav-status"><i /> 行情每 30 秒刷新</span></nav>
-        <div className="hero-copy" id="top"><p className="eyebrow">MARKET PULSE · LIVE</p><h1>看见大盘的<br /><em>每一次呼吸。</em></h1><p className="intro">追踪中国与全球核心宽基，用清晰的信号过滤噪音。</p></div>
-        <div className="hero-orb orb-one" /><div className="hero-orb orb-two" />
-        <div className="ticker"><span>NASDAQ</span><b>·</b><span>S&amp;P 500</span><b>·</b><span>CSI 300</span><b>·</b><span>DIVIDEND LOW VOL</span><b>·</b><span>HANG SENG</span></div>
-      </section>
-
-      <section className="content">
-        <div className="section-heading"><div><p className="eyebrow dark">核心宽基</p><h2>市场全景</h2></div><button onClick={refresh} className="refresh" aria-label="刷新行情">{loading ? "正在连接…" : "↻ 刷新行情"}</button></div>
-        <div className="summary-grid"><article className="summary-card"><span>跟踪指数</span><strong>{quotes.length}</strong><small>中国 · 美国核心市场</small></article><article className="summary-card"><span>上涨家数</span><strong>{positives}<b> / {quotes.length}</b></strong><small>按当前涨跌幅统计</small></article><article className="summary-card time-card"><span>最后更新</span><strong>{lastUpdated ? lastUpdated.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "正在连接"}</strong><small>数据延迟因市场而异</small></article></div>
-        <div className="market-grid">
-          <div className="index-list">{quotes.map((quote) => { const up = quote.changePct >= 0; return <button className={`index-card ${active === quote.symbol ? "active" : ""}`} onClick={() => setActive(quote.symbol)} key={quote.symbol}><div><span className="market-label">{quote.market}</span><h3>{quote.name}</h3><strong>{formatValue(quote.value)}</strong></div><div className="index-side"><span className={up ? "up" : "down"}>{up ? "+" : ""}{quote.changePct.toFixed(2)}%</span><Sparkline values={quote.history} color={quote.color} /></div></button>; })}</div>
-          {selected && <aside className="focus-card"><div className="focus-header"><div><p className="eyebrow">FOCUS INDEX</p><h2>{selected.name}</h2><span>{selected.market}</span></div><span className={selected.changePct >= 0 ? "pill up" : "pill down"}>{selected.changePct >= 0 ? "↑" : "↓"} {Math.abs(selected.changePct).toFixed(2)}%</span></div><div className="focus-value">{formatValue(selected.value)}</div><div className="focus-change"><span className={selected.changePct >= 0 ? "up" : "down"}>{selected.changePct >= 0 ? "+" : ""}{formatValue(selected.change)}</span><span>较昨收 {formatValue(selected.previousClose)}</span></div><div className="chart-wrap"><div className="chart-labels"><span>近期走势</span><span>实时</span></div><Sparkline values={selected.history} color={selected.color} /></div><p className="disclaimer">行情信息仅供参考，不构成投资建议。</p></aside>}
-        </div>
-      </section>
-      <footer><span>宽基雷达</span><span>覆盖你的核心配置 · 2026</span></footer>
-    </main>
-  );
+  const [quotes, setQuotes] = useState<Quote[]>(fallbackQuotes); const [active, setActive] = useState("^IXIC"); const [range, setRange] = useState<Range>("1M"); const [style, setStyle] = useState("全部"); const [favorites, setFavorites] = useState<string[]>([]); const [loading, setLoading] = useState(true); const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const refresh = useCallback(async () => { try { const response = await fetch("/api/quotes", { cache: "no-store" }); if (!response.ok) throw new Error("Quote service unavailable"); const payload = await response.json(); if (payload.quotes?.length) { const incoming = new Map(payload.quotes.map((quote: Quote) => [quote.symbol, quote])); setQuotes(fallbackQuotes.map((fallback) => incoming.get(fallback.symbol) ?? fallback)); } } finally { setLastUpdated(new Date()); setLoading(false); } }, []);
+  useEffect(() => { const stored = window.localStorage.getItem("broad-index-favorites"); if (stored) setFavorites(JSON.parse(stored)); refresh(); const timer = window.setInterval(refresh, 30000); return () => window.clearInterval(timer); }, [refresh]);
+  const toggleFavorite = (symbol: string) => setFavorites((current) => { const next = current.includes(symbol) ? current.filter((item) => item !== symbol) : [...current, symbol]; window.localStorage.setItem("broad-index-favorites", JSON.stringify(next)); return next; });
+  const visibleQuotes = useMemo(() => quotes.filter((quote) => style === "全部" || quote.style === style).sort((a, b) => Number(favorites.includes(b.symbol)) - Number(favorites.includes(a.symbol))), [quotes, style, favorites]);
+  const selected = quotes.find((quote) => quote.symbol === active) ?? quotes[0]; const history = selected.history.slice(-ranges[range]); const start = history[0] ?? selected.previousClose; const rangePct = finite(((selected.value - start) / start) * 100); const positives = quotes.filter((quote) => quote.changePct >= 0).length; const alert = Math.abs(selected.changePct) >= 1.5;
+  return <main>
+    <section className="hero"><nav className="nav"><a className="brand" href="#top"><span className="brand-mark">↗</span>宽基雷达</a><span className="nav-status"><i /> {loading ? "连接行情中" : "行情每 30 秒刷新"}</span></nav><div className="hero-copy" id="top"><p className="eyebrow">MARKET PULSE · LIVE</p><h1>看见大盘的<br /><em>每一次呼吸。</em></h1><p className="intro">将中国与全球核心宽基放在同一张雷达图上，看清风格轮动与市场节奏。</p></div><div className="hero-orb orb-one" /><div className="hero-orb orb-two" /><div className="ticker"><span>NASDAQ</span><b>·</b><span>S&amp;P 500</span><b>·</b><span>CSI 300</span><b>·</b><span>DIVIDEND LOW VOL</span><b>·</b><span>HANG SENG</span></div></section>
+    <section className="content"><div className="section-heading"><div><p className="eyebrow dark">核心宽基</p><h2>市场全景</h2></div><button onClick={refresh} className="refresh">{loading ? "正在连接…" : "↻ 刷新行情"}</button></div>
+      <div className="summary-grid"><article className="summary-card"><span>跟踪指数</span><strong>{quotes.length}</strong><small>中国 · 美国 · 香港</small></article><article className="summary-card"><span>上涨家数</span><strong>{positives}<b> / {quotes.length}</b></strong><small>按当前涨跌幅统计</small></article><article className="summary-card time-card"><span>最后更新</span><strong>{lastUpdated ? lastUpdated.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "正在连接"}</strong><small>按交易所时间与公开数据更新</small></article></div>
+      <div className="tools"><div className="filter-row">{["全部", "成长", "价值", "红利低波", "大盘", "中小盘"].map((item) => <button key={item} className={style === item ? "chip selected" : "chip"} onClick={() => setStyle(item)}>{item}</button>)}</div><p>★ 自选将保存在此设备</p></div>
+      <div className="market-grid"><div className="index-list">{visibleQuotes.map((quote) => { const up = quote.changePct >= 0; const itemHistory = quote.history.slice(-ranges[range]); return <button className={`index-card ${active === quote.symbol ? "active" : ""}`} onClick={() => setActive(quote.symbol)} key={quote.symbol}><div className="index-copy"><span className="market-label">{quote.market}</span><h3>{quote.name}</h3><strong>{formatValue(quote.value)}</strong><span className="style-label">{quote.style}</span></div><div className="index-side"><span className={up ? "up" : "down"}>{up ? "+" : ""}{quote.changePct.toFixed(2)}%</span><Sparkline values={itemHistory} color={quote.color} /><span className={favorites.includes(quote.symbol) ? "favorite marked" : "favorite"} onClick={(event) => { event.stopPropagation(); toggleFavorite(quote.symbol); }}>{favorites.includes(quote.symbol) ? "★ 已自选" : "☆ 加自选"}</span></div></button>; })}</div>
+        <aside className="focus-card"><div className="focus-header"><div><p className="eyebrow">FOCUS INDEX</p><h2>{selected.name}</h2><span>{selected.market} · {selected.style}</span></div><span className={selected.changePct >= 0 ? "pill up" : "pill down"}>{selected.changePct >= 0 ? "↑" : "↓"} {Math.abs(selected.changePct).toFixed(2)}%</span></div><div className="range-tabs">{(Object.keys(ranges) as Range[]).map((item) => <button key={item} onClick={() => setRange(item)} className={range === item ? "range active-range" : "range"}>{item}</button>)}</div><div className="focus-value">{formatValue(selected.value)}</div><div className="focus-change"><span className={rangePct >= 0 ? "up" : "down"}>{rangePct >= 0 ? "+" : ""}{rangePct.toFixed(2)}%</span><span>{range} 区间表现</span></div><div className="chart-wrap"><div className="chart-labels"><span>{range} 走势</span><span>实时</span></div><Sparkline values={history} color={selected.color} /></div>{alert && <div className="alert">⚑ 波动提醒：该指数今日涨跌幅已超过 1.5%</div>}<p className="disclaimer">行情信息仅供参考，不构成投资建议。</p></aside>
+      </div></section><footer><span>宽基雷达</span><span>覆盖你的核心配置 · 2026</span></footer></main>;
 }
